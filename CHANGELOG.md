@@ -1,3 +1,10 @@
+## 3.2.0
+* Update `libz-sys` and `url` to resolve the RustSec advisories reported by CI.
+* Replace the Chrono-based ACME client with `instant-acme` and Jiff. Existing accounts and cached certificates carry over, and renewal still starts two-thirds of the way through a certificate's lifetime.
+* Rust library callers of `www::tls::acme::serve` must migrate from `rustls_acme::AcmeConfig` to `www::tls::acme::AcmeConfig`. Use `AcmeConfig::lets_encrypt` for production or staging and `AcmeConfig::new` for a custom CA.
+* Avoid opening the filesystem root on each nested file lookup when the ACME cache is protected. The server still checks directory identities before serving a file.
+* Gate releases on the `CI OK` check for the signed candidate. `just release` publishes checksummed, attested release assets, the crate, and the container image before promoting the released commit to `main`.
+
 ## 3.1.0
 * Serve file responses directly instead of through `tower-http`'s `ServeDir`, keeping validators, RFC 9110 preconditions, byte ranges and header order byte-identical.
 * Collapse every per-request filesystem operation into a single resolution step and read bodies up to 256 KiB during it, removing one blocking-pool handoff per 64 KiB of body.
