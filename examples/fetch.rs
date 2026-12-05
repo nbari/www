@@ -24,7 +24,10 @@ async fn main() -> Result<()> {
     let mut file = tokio::fs::File::from_std(temporary.reopen()?);
     let client = reqwest::Client::builder()
         .https_only(true)
-        .timeout(Duration::from_secs(300))
+        // Large sysroots can take several minutes even while data keeps arriving.
+        .connect_timeout(Duration::from_secs(30))
+        .read_timeout(Duration::from_secs(90))
+        .timeout(Duration::from_secs(30 * 60))
         .build()?;
     let mut response = client.get(url).send().await?.error_for_status()?;
     while let Some(chunk) = response.chunk().await? {
