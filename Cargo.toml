@@ -7,7 +7,6 @@ authors = ["Nicolas Embriz <nbari@tequila.io>"]
 description = "A simple static web server with automatic HTTPS"
 license = "BSD-3-Clause"
 repository = "https://github.com/nbari/www"
-homepage = "https://github.com/nbari/www"
 readme = "README.md"
 keywords = ["http", "https", "static-files", "web-server", "acme"]
 categories = ["command-line-utilities", "web-programming::http-server", "network-programming"]
