@@ -107,6 +107,57 @@ async fn post(ca: &Authority, path: &str, body: &Value) -> Result<reqwest::Respo
 }
 
 #[tokio::test]
+async fn jws_body_limit_is_inclusive() -> Result<()> {
+    let ca = Authority::start(1, 30).await?;
+    let url = format!("{}/new-acct", ca.state.base_url);
+    let envelope = Account::new()?.body(&url, &nonce(&ca).await?, b"{}")?;
+    let mut body = serde_json::to_vec(&envelope)?;
+    // Retry the same signed request at the limit to ensure the 413 preserved its nonce.
+    for (size, expected) in [
+        (MAX_JWS_BODY_BYTES + 1, StatusCode::PAYLOAD_TOO_LARGE),
+        (MAX_JWS_BODY_BYTES, StatusCode::CREATED),
+    ] {
+        body.resize(size, b' ');
+        let resp = ca
+            .client
+            .post(&url)
+            .header("content-type", "application/jose+json")
+            .body(body.clone())
+            .send()
+            .await?;
+        assert_eq!(resp.status(), expected);
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn unexpected_jws_members_are_rejected_before_using_the_nonce() -> Result<()> {
+    let ca = Authority::start(1, 30).await?;
+    let url = format!("{}/new-acct", ca.state.base_url);
+    let envelope = Account::new()?.body(&url, &nonce(&ca).await?, b"{}")?;
+    let mut with_header = envelope.clone();
+    with_header
+        .as_object_mut()
+        .context("invalid envelope")?
+        .insert("header".into(), json!({}));
+    let rejected = post(&ca, "/new-acct", &with_header).await?;
+    assert_eq!(rejected.status(), StatusCode::BAD_REQUEST);
+    assert!(rejected.headers().contains_key("replay-nonce"));
+    assert_eq!(
+        rejected
+            .headers()
+            .get("content-type")
+            .context("missing content type")?,
+        "application/problem+json"
+    );
+    assert_eq!(
+        post(&ca, "/new-acct", &envelope).await?.status(),
+        StatusCode::CREATED
+    );
+    Ok(())
+}
+
+#[tokio::test]
 async fn invalid_signed_requests_do_not_create_accounts_or_orders() -> Result<()> {
     let ca = Authority::start(1, 30).await?;
     let mut account = Account::new()?;

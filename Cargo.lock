@@ -2393,6 +2393,7 @@ dependencies = [
  "ring",
  "rustix",
  "rustls",
+ "serde",
  "serde_json",
  "socket2",
  "tempfile",

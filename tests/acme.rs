@@ -4,9 +4,10 @@
 
 use anyhow::{Context, Result, bail};
 use axum::{
-    Router,
-    body::Bytes,
-    extract::{Path as AxumPath, State},
+    Json, Router,
+    extract::{
+        DefaultBodyLimit, FromRequest, Path as AxumPath, Request, State, rejection::JsonRejection,
+    },
     http::{HeaderMap, HeaderValue, StatusCode},
     response::{IntoResponse, Response},
     routing::{get, head, post},
@@ -26,6 +27,7 @@ use rustls::{
     client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier},
     pki_types::{CertificateDer, ServerName, UnixTime},
 };
+use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -57,6 +59,7 @@ use x509_parser::{
 mod validation;
 
 const ACME_TLS_ALPN_PROTOCOL: &[u8] = b"acme-tls/1";
+const MAX_JWS_BODY_BYTES: usize = 64 * 1024;
 const OID_PE_ACME_IDENTIFIER: &str = "1.3.6.1.5.5.7.1.31";
 
 const LETSENCRYPT_STAGING_ROOT_X1_PEM: &[u8] = b"-----BEGIN CERTIFICATE-----\n\
@@ -395,6 +398,29 @@ struct CaState {
     inner: Mutex<CaInner>,
 }
 
+/// The fixture accepts the flattened ACME JWS form with a single protected signature.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct JwsEnvelope {
+    protected: String,
+    payload: String,
+    signature: String,
+}
+
+impl FromRequest<Arc<CaState>> for JwsEnvelope {
+    type Rejection = Response;
+
+    async fn from_request(req: Request, state: &Arc<CaState>) -> Result<Self, Self::Rejection> {
+        match Json::<Self>::from_request(req, state).await {
+            Ok(Json(envelope)) => Ok(envelope),
+            Err(JsonRejection::JsonSyntaxError(_) | JsonRejection::JsonDataError(_)) => Err(
+                acme_error(state, StatusCode::BAD_REQUEST, "invalid JWS envelope"),
+            ),
+            Err(err) => Err(err.into_response()),
+        }
+    }
+}
+
 impl CaState {
     fn issue_nonce(&self) -> Result<String> {
         let nonce = random_nonce_hex()?;
@@ -420,25 +446,11 @@ impl CaState {
     fn verify_jws(
         &self,
         expected_url: &str,
-        body: &[u8],
+        envelope: &JwsEnvelope,
         require_kid: bool,
     ) -> Result<(u64, Vec<u8>)> {
-        let envelope: Value = serde_json::from_slice(body).context("invalid JWS JSON")?;
-        let protected_b64 = envelope
-            .get("protected")
-            .and_then(Value::as_str)
-            .context("missing JWS protected header")?;
-        let payload_b64 = envelope
-            .get("payload")
-            .and_then(Value::as_str)
-            .context("missing JWS payload")?;
-        let signature_b64 = envelope
-            .get("signature")
-            .and_then(Value::as_str)
-            .context("missing JWS signature")?;
-
         let protected_bytes = URL_SAFE_NO_PAD
-            .decode(protected_b64)
+            .decode(&envelope.protected)
             .context("invalid base64url in JWS protected")?;
         let protected: Value =
             serde_json::from_slice(&protected_bytes).context("invalid protected header JSON")?;
@@ -495,16 +507,16 @@ impl CaState {
             (0, uncompressed, Some(record))
         };
 
-        let signing_input = format!("{protected_b64}.{payload_b64}");
+        let signing_input = format!("{}.{}", envelope.protected, envelope.payload);
         let sig = URL_SAFE_NO_PAD
-            .decode(signature_b64)
+            .decode(&envelope.signature)
             .context("invalid JWS signature base64url")?;
         UnparsedPublicKey::new(&ECDSA_P256_SHA256_FIXED, &pub_key)
             .verify(signing_input.as_bytes(), &sig)
             .map_err(|_| anyhow::anyhow!("JWS ECDSA P-256 signature verification failed"))?;
 
         let payload = URL_SAFE_NO_PAD
-            .decode(payload_b64)
+            .decode(&envelope.payload)
             .context("invalid JWS payload base64url")?;
         let account_id = match registration {
             Some(record) => self.register_account(record, &payload)?,
@@ -668,12 +680,12 @@ async fn handle_new_nonce(State(state): State<Arc<CaState>>) -> Response {
     )
 }
 
-async fn handle_new_account(State(state): State<Arc<CaState>>, body: Bytes) -> Response {
+async fn handle_new_account(State(state): State<Arc<CaState>>, envelope: JwsEnvelope) -> Response {
     if let Some(resp) = state.check_online() {
         return resp;
     }
     let url = format!("{}/new-acct", state.base_url);
-    let (account_id, _payload) = match state.verify_jws(&url, &body, false) {
+    let (account_id, _payload) = match state.verify_jws(&url, &envelope, false) {
         Ok(res) => res,
         Err(err) => return acme_error(&state, StatusCode::BAD_REQUEST, err.to_string()),
     };
@@ -688,12 +700,12 @@ async fn handle_new_account(State(state): State<Arc<CaState>>, body: Bytes) -> R
     )
 }
 
-async fn handle_new_order(State(state): State<Arc<CaState>>, body: Bytes) -> Response {
+async fn handle_new_order(State(state): State<Arc<CaState>>, envelope: JwsEnvelope) -> Response {
     if let Some(resp) = state.check_online() {
         return resp;
     }
     let url = format!("{}/new-order", state.base_url);
-    let (account_id, payload) = match state.verify_jws(&url, &body, true) {
+    let (account_id, payload) = match state.verify_jws(&url, &envelope, true) {
         Ok(res) => res,
         Err(err) => return acme_error(&state, StatusCode::BAD_REQUEST, err.to_string()),
     };
@@ -790,13 +802,13 @@ async fn handle_new_order(State(state): State<Arc<CaState>>, body: Bytes) -> Res
 async fn handle_authz(
     State(state): State<Arc<CaState>>,
     AxumPath(auth_id): AxumPath<u64>,
-    body: Bytes,
+    envelope: JwsEnvelope,
 ) -> Response {
     if let Some(resp) = state.check_online() {
         return resp;
     }
     let url = format!("{}/authz/{auth_id}", state.base_url);
-    let (account_id, payload) = match state.verify_jws(&url, &body, true) {
+    let (account_id, payload) = match state.verify_jws(&url, &envelope, true) {
         Ok(res) => res,
         Err(err) => return acme_error(&state, StatusCode::BAD_REQUEST, err.to_string()),
     };
@@ -838,13 +850,13 @@ async fn handle_authz(
 async fn handle_challenge(
     State(state): State<Arc<CaState>>,
     AxumPath(auth_id): AxumPath<u64>,
-    body: Bytes,
+    envelope: JwsEnvelope,
 ) -> Response {
     if let Some(resp) = state.check_online() {
         return resp;
     }
     let url = format!("{}/chall/{auth_id}", state.base_url);
-    let (account_id, payload) = match state.verify_jws(&url, &body, true) {
+    let (account_id, payload) = match state.verify_jws(&url, &envelope, true) {
         Ok(res) => res,
         Err(err) => return acme_error(&state, StatusCode::BAD_REQUEST, err.to_string()),
     };
@@ -970,13 +982,13 @@ fn serialize_order_json(state: &CaState, order_id: u64, order: &OrderRecord) -> 
 async fn handle_order(
     State(state): State<Arc<CaState>>,
     AxumPath(order_id): AxumPath<u64>,
-    body: Bytes,
+    envelope: JwsEnvelope,
 ) -> Response {
     if let Some(resp) = state.check_online() {
         return resp;
     }
     let url = format!("{}/order/{order_id}", state.base_url);
-    let (account_id, payload) = match state.verify_jws(&url, &body, true) {
+    let (account_id, payload) = match state.verify_jws(&url, &envelope, true) {
         Ok(res) => res,
         Err(err) => return acme_error(&state, StatusCode::BAD_REQUEST, err.to_string()),
     };
@@ -1008,13 +1020,13 @@ async fn handle_order(
 async fn handle_finalize(
     State(state): State<Arc<CaState>>,
     AxumPath(order_id): AxumPath<u64>,
-    body: Bytes,
+    envelope: JwsEnvelope,
 ) -> Response {
     if let Some(resp) = state.check_online() {
         return resp;
     }
     let url = format!("{}/finalize/{order_id}", state.base_url);
-    let (account_id, payload) = match state.verify_jws(&url, &body, true) {
+    let (account_id, payload) = match state.verify_jws(&url, &envelope, true) {
         Ok(res) => res,
         Err(err) => return acme_error(&state, StatusCode::BAD_REQUEST, err.to_string()),
     };
@@ -1097,13 +1109,13 @@ async fn handle_finalize(
 async fn handle_cert(
     State(state): State<Arc<CaState>>,
     AxumPath(cert_id): AxumPath<u64>,
-    body: Bytes,
+    envelope: JwsEnvelope,
 ) -> Response {
     if let Some(resp) = state.check_online() {
         return resp;
     }
     let url = format!("{}/cert/{cert_id}", state.base_url);
-    let (_account_id, payload) = match state.verify_jws(&url, &body, true) {
+    let (_account_id, payload) = match state.verify_jws(&url, &envelope, true) {
         Ok(res) => res,
         Err(err) => return acme_error(&state, StatusCode::BAD_REQUEST, err.to_string()),
     };
@@ -1222,6 +1234,7 @@ impl Authority {
             .route("/order/{id}", post(handle_order))
             .route("/finalize/{id}", post(handle_finalize))
             .route("/cert/{id}", post(handle_cert))
+            .layer(DefaultBodyLimit::max(MAX_JWS_BODY_BYTES))
             .with_state(Arc::clone(&state));
 
         let handle = axum_server::Handle::new();
