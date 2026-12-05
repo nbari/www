@@ -31,7 +31,7 @@ pub fn normalize_domain(domain: &str) -> Result<String> {
         || domain.contains('_')
         || domain.ends_with('.')
         || !domain.contains('.')
-        || rustls_acme::rustls::pki_types::DnsName::try_from(domain).is_err()
+        || rustls::pki_types::DnsName::try_from(domain).is_err()
     {
         bail!("invalid ACME domain {domain:?}; use a DNS name such as example.com");
     }

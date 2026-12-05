@@ -1,0 +1,96 @@
+name: Build release artifacts
+
+on:
+  workflow_call:
+    inputs:
+      toolchain:
+        type: string
+        default: stable
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: ubuntu-latest, target: x86_64-unknown-linux-gnu}
+          - {os: ubuntu-latest, target: i686-unknown-linux-gnu}
+          - {os: ubuntu-24.04-arm, target: aarch64-unknown-linux-gnu}
+          - {os: ubuntu-latest, target: x86_64-unknown-linux-musl}
+          - {os: ubuntu-24.04-arm, target: aarch64-unknown-linux-musl}
+          - {os: macos-15-intel, target: x86_64-apple-darwin}
+          - {os: macos-latest, target: aarch64-apple-darwin}
+          - {os: ubuntu-latest, target: x86_64-unknown-freebsd}
+          - {os: ubuntu-latest, target: i686-unknown-freebsd}
+          - {os: ubuntu-latest, target: aarch64-unknown-freebsd}
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/rust-toolchain
+        with:
+          toolchain: ${{ inputs.toolchain }}
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.12'
+      - uses: extractions/setup-just@53165ef7e734c5c07cb06b3c8e7b647c5aa16db3 # v4
+      - if: inputs.toolchain == 'stable'
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.target }}
+      - name: Install 32-bit Linux build tools
+        if: matrix.target == 'i686-unknown-linux-gnu'
+        run: sudo apt-get update && sudo apt-get install -y gcc-multilib
+      - name: Install FreeBSD cross compiler
+        if: endsWith(matrix.target, '-freebsd')
+        run: sudo apt-get update && sudo apt-get install -y clang
+      - name: Install musl build tools
+        if: endsWith(matrix.target, '-musl')
+        run: sudo apt-get update && sudo apt-get install -y musl-tools binutils
+      - name: Build FreeBSD
+        if: endsWith(matrix.target, '-freebsd')
+        env:
+          TARGET: ${{ matrix.target }}
+        run: python3 scripts/build-freebsd.py "$TARGET"
+      - name: Build Linux or macOS
+        if: "!endsWith(matrix.target, '-freebsd')"
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          rustup target add "$TARGET"
+          cargo build --release --locked --bin www --target "$TARGET"
+      - name: Build RPM and DEB packages
+        if: endsWith(matrix.target, '-musl')
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          just package-tools
+          just packages "$TARGET"
+      - name: Smoke-test the native release image
+        if: endsWith(matrix.target, '-musl')
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          arch=amd64
+          if [[ "$TARGET" == aarch64-* ]]; then arch=arm64; fi
+          version="$(cargo metadata --no-deps --format-version 1 --locked | jq -er '.packages[0].version')"
+          bash .github/container/build-native.sh "$arch" "target/$TARGET/release/www" www:ci
+          bash .github/container/smoke-test.sh www:ci "$version"
+      - name: Package
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          mkdir -p dist
+          version="$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["package"]["version"])')"
+          tar -czf "dist/www-$version-$TARGET.tar.gz" -C "target/$TARGET/release" www -C "$GITHUB_WORKSPACE" LICENSE README.md man/www.1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: dist-${{ matrix.target }}
+          overwrite: true
+          path: dist/*
+          if-no-files-found: error

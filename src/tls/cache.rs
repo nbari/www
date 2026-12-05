@@ -4,13 +4,11 @@
 //! replacing the cache pathname after [`PrivateCache::open`] can never redirect
 //! renewal reads or writes outside the opened directory.
 
-use async_trait::async_trait;
 use ring::{
     digest::{Context, SHA256},
     rand::{SecureRandom, SystemRandom},
 };
 use rustix::fs::{self as rfs, Mode, OFlags};
-use rustls_acme::{AccountCache, CertCache};
 use std::{
     fmt::Write as _,
     fs::File,
@@ -220,13 +218,10 @@ impl PrivateCache {
         .await
         .map_err(io::Error::other)?
     }
-}
 
-#[async_trait]
-impl AccountCache for PrivateCache {
-    type EA = io::Error;
-
-    async fn load_account(
+    /// # Errors
+    /// Returns an error if the private cache cannot be read.
+    pub async fn load_account(
         &self,
         contact: &[String],
         directory_url: &str,
@@ -235,7 +230,9 @@ impl AccountCache for PrivateCache {
             .await
     }
 
-    async fn store_account(
+    /// # Errors
+    /// Returns an error if the private cache cannot be written.
+    pub async fn store_account(
         &self,
         contact: &[String],
         directory_url: &str,
@@ -244,13 +241,10 @@ impl AccountCache for PrivateCache {
         self.store(Self::key("account", contact, directory_url), bytes)
             .await
     }
-}
 
-#[async_trait]
-impl CertCache for PrivateCache {
-    type EC = io::Error;
-
-    async fn load_cert(
+    /// # Errors
+    /// Returns an error if the private cache cannot be read.
+    pub async fn load_cert(
         &self,
         domains: &[String],
         directory_url: &str,
@@ -258,7 +252,9 @@ impl CertCache for PrivateCache {
         self.load(Self::key("cert", domains, directory_url)).await
     }
 
-    async fn store_cert(
+    /// # Errors
+    /// Returns an error if the private cache cannot be written.
+    pub async fn store_cert(
         &self,
         domains: &[String],
         directory_url: &str,

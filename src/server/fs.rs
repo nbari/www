@@ -398,38 +398,38 @@ fn walk_to_parent<'p>(
     cache: &Protected,
     resolved: &'p Path,
 ) -> io::Result<(File, Option<&'p std::ffi::OsStr>)> {
-    let root_fd = fs::openat(
-        CWD,
-        "/",
-        DIR_SEARCH | OFlags::DIRECTORY | OFlags::CLOEXEC,
-        Mode::empty(),
-    )
-    .map_err(|e| not_found_or(e.into()))?;
-    let mut dir = file_from_fd(root_fd);
-    let mut components: Vec<&std::ffi::OsStr> = Vec::new();
-    for component in resolved.components() {
-        if let Component::Normal(name) = component {
-            components.push(name);
-        }
-    }
-    let Some((&leaf, parents)) = components.split_last() else {
-        return Ok((dir, None));
+    let mut names = resolved
+        .components()
+        .filter_map(|component| match component {
+            Component::Normal(name) => Some(name),
+            _ => None,
+        });
+    let leaf = names.next_back();
+    let Some(first) = names.next() else {
+        let root = fs::openat(
+            CWD,
+            "/",
+            DIR_SEARCH | OFlags::DIRECTORY | OFlags::CLOEXEC,
+            Mode::empty(),
+        )
+        .map_err(|e| not_found_or(e.into()))?;
+        return Ok((file_from_fd(root), leaf));
     };
-    for name in parents {
-        let (next_dir, dir_meta) = open_dir_at(&dir, name)?;
-        dir = next_dir;
-        if (dir_meta.dev(), dir_meta.ino()) == (cache.dev, cache.ino) {
-            return denied();
-        }
+
+    // The first directory can be opened directly by its absolute, single-component
+    // name. NOFOLLOW and the identity check apply to it exactly as to each child.
+    let mut dir = checked_dir_at(cache, CWD, Path::new("/").join(first).as_os_str())?;
+    for name in names {
+        dir = checked_dir_at(cache, &dir, name)?;
     }
-    Ok((dir, Some(leaf)))
+    Ok((dir, leaf))
 }
 
 /// Open `name` as a directory below `dir` without following symlinks, keeping
 /// execute-only traversal working via search descriptors. `O_DIRECTORY`
-/// already enforces the directory type, so the returned metadata is the single
-/// `fstat` reused by the caller for the identity check.
-fn open_dir_at(dir: &File, name: &std::ffi::OsStr) -> io::Result<(File, Metadata)> {
+/// enforces the directory type. Check the identity of the held descriptor before
+/// using it to open a child.
+fn checked_dir_at(cache: &Protected, dir: impl AsFd, name: &std::ffi::OsStr) -> io::Result<File> {
     let fd = fs::openat(
         dir.as_fd(),
         name,
@@ -439,7 +439,10 @@ fn open_dir_at(dir: &File, name: &std::ffi::OsStr) -> io::Result<(File, Metadata
     .map_err(|e| not_found_or(e.into()))?;
     let file = file_from_fd(fd);
     let metadata = file.metadata()?;
-    Ok((file, metadata))
+    if (metadata.dev(), metadata.ino()) == (cache.dev, cache.ino) {
+        return denied();
+    }
+    Ok(file)
 }
 
 #[cfg(test)]
@@ -552,6 +555,24 @@ mod tests {
             .collect();
         names.sort();
         Ok(names)
+    }
+
+    #[test]
+    fn first_directory_in_the_walk_is_checked_by_identity() -> io::Result<()> {
+        let s = Scenario::new()?;
+        let leaf = std::fs::canonicalize(&s.leaf)?;
+        let top = leaf
+            .ancestors()
+            .find(|path| path.parent() == Some(Path::new("/")))
+            .ok_or_else(|| io::Error::other("expected an absolute fixture path"))?;
+        // The recorded cache pathname differs from the held directory, as after a rename.
+        let protected = Protected::from_handle(s.cache.clone(), Arc::new(File::open(top)?))?;
+        let err = protected
+            .open(&leaf)
+            .err()
+            .ok_or_else(|| io::Error::other("expected denial at the first directory"))?;
+        assert!(is_denied(&err));
+        Ok(())
     }
 
     /// Original alias retargeted to cache content while the canonical leaf is

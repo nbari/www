@@ -271,7 +271,7 @@ struct ProbeServer {
 
 impl ProbeServer {
     fn start(cert: &rcgen::Certificate, key: &KeyPair, alpn: Vec<Vec<u8>>) -> Result<Self> {
-        use rustls_acme::rustls::{
+        use rustls::{
             ServerConfig,
             server::{ClientHello, ResolvesServerCert},
             sign::CertifiedKey,
@@ -285,8 +285,8 @@ impl ProbeServer {
         }
         // As in rustls-acme, resolve challenge certificates directly: the
         // general-purpose certificate loader rejects their critical extension.
-        let signing_key = rustls_acme::rustls::crypto::ring::sign::any_supported_type(
-            &rustls_acme::rustls::pki_types::PrivatePkcs8KeyDer::from(key.serialize_der()).into(),
+        let signing_key = rustls::crypto::ring::sign::any_supported_type(
+            &rustls::pki_types::PrivatePkcs8KeyDer::from(key.serialize_der()).into(),
         )?;
         let certified = CertifiedKey::new(vec![cert.der().clone()], signing_key);
         let mut raw = ServerConfig::builder()
@@ -318,7 +318,6 @@ impl Drop for ProbeServer {
 
 #[tokio::test]
 async fn successful_tls_handshake_still_requires_acme_alpn() -> Result<()> {
-    let _ = rustls_acme::rustls::crypto::ring::default_provider().install_default();
     let key = KeyPair::generate()?;
     let mut params = CertificateParams::new(vec!["localhost".to_owned()])?;
     params.custom_extensions = vec![CustomExtension::new_acme_identifier(

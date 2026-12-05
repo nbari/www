@@ -187,21 +187,26 @@ async fn http2_delivers_every_body_size_intact() -> Result<()> {
         let response = client.get(server.url(target)).send().await?;
         assert_eq!(response.status(), 200, "{target}");
         assert_eq!(response.version(), reqwest::Version::HTTP_2, "{target}");
-        let declared = response.content_length();
-        let body = response.bytes().await?;
-        assert_eq!(body.len(), expected, "{target} body length");
         assert_eq!(
-            declared,
-            Some(u64::try_from(expected).unwrap_or_default()),
+            response
+                .headers()
+                .get(reqwest::header::CONTENT_LENGTH)
+                .context("missing GET Content-Length")?,
+            &expected.to_string(),
             "{target} content-length"
         );
+        let body = response.bytes().await?;
+        assert_eq!(body.len(), expected, "{target} body length");
     }
 
     // HEAD carries the full length with no body on HTTP/2 as well.
     let response = client.head(server.url("/streamed.bin")).send().await?;
     assert_eq!(
-        response.content_length(),
-        Some(u64::try_from(STREAMED).unwrap_or_default())
+        response
+            .headers()
+            .get(reqwest::header::CONTENT_LENGTH)
+            .context("missing HEAD Content-Length")?,
+        &STREAMED.to_string()
     );
     assert!(response.bytes().await?.is_empty());
     Ok(())

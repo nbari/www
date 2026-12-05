@@ -274,7 +274,6 @@ pub async fn run_bound(
     address: Option<IpAddr>,
     shutdown: impl Future<Output = ()> + Send,
 ) -> Result<()> {
-    let _ = tls::acme::install_provider();
     let cache = if let TlsMode::Acme(options) = &mut config.tls {
         options.domain = tls::normalize_domain(&options.domain)?;
         Some(
@@ -321,9 +320,7 @@ pub async fn run_bound(
         }
         TlsMode::Acme(options) => {
             let cache = cache.context("ACME cache not initialized")?;
-            let acme = rustls_acme::AcmeConfig::new([options.domain])
-                .cache(cache)
-                .directory_lets_encrypt(!options.staging);
+            let acme = tls::acme::AcmeConfig::lets_encrypt(options.domain, cache, options.staging);
             tls::acme::serve(listener, app, acme, shutdown).await
         }
     }
@@ -429,7 +426,6 @@ mod tests {
 
     #[tokio::test]
     async fn localhost_tls_server_enables_tcp_nodelay_before_tls_handshake() -> Result<()> {
-        let _ = tls::acme::install_provider();
         let tls = tls::localhost::config().await?;
         let server = localhost_tls_server(bind(0)?, tls)?;
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
@@ -491,7 +487,6 @@ mod tests {
             body::Body,
             http::{Request, StatusCode},
         };
-        use rustls_acme::{AccountCache, CertCache};
         use tower::ServiceExt;
 
         let root = tempfile::tempdir()?;

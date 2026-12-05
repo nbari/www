@@ -11,15 +11,15 @@ homepage = "https://github.com/nbari/www"
 readme = "README.md"
 keywords = ["http", "https", "static-files", "web-server", "acme"]
 categories = ["command-line-utilities", "web-programming::http-server", "network-programming"]
-include = ["src/**", "tests/**", "examples/**", "scripts/**", ".justfile", "build.rs", "Cargo.toml", "Cargo.lock", "*.md", "LICENSE", "man/**"]
+include = ["src/**", "tests/**", "examples/**", "scripts/**", ".justfile", ".justfiles/**", ".github/scripts/**", "build.rs", "Cargo.toml", "Cargo.lock", "*.md", "LICENSE", "man/**"]
 
 [dependencies]
 anyhow = "1"
-async-trait = "0.1"
 axum = "0.8"
 axum-server = { version = "0.8", features = ["tls-rustls-no-provider"] }
 clap = "4"
 directories = "6"
+futures-rustls = { version = "0.26", default-features = false }
 futures-util = "0.3"
 http-body = "1"
 http-range-header = "0.4"
@@ -28,7 +28,14 @@ mime_guess = "2"
 percent-encoding = "2"
 rcgen = { version = "0.13", default-features = false, features = ["ring", "pem"] }
 ring = "0.17"
-rustls-acme = { version = "0.15", default-features = false, features = ["axum", "ring", "tls12", "webpki-roots"] }
+hyper-rustls = { version = "0.27", default-features = false, features = ["http1"] }
+hyper-util = { version = "0.1", features = ["client-legacy", "tokio"] }
+instant-acme = { version = "0.8.6", default-features = false, features = ["hyper-rustls", "ring"] }
+jiff = { version = "1", default-features = false, features = ["std"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+tokio-util = { version = "0.7", features = ["compat"] }
+webpki-roots = "1"
+x509-parser = "0.18"
 socket2 = "0.6"
 rustix = { version = "1", features = ["fs"] }
 time = "0.3"

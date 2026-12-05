@@ -21,13 +21,10 @@ use ring::{
     digest::{SHA256, digest},
     signature::{ECDSA_P256_SHA256_FIXED, UnparsedPublicKey},
 };
-use rustls_acme::{
-    AccountCache, AcmeConfig, CertCache,
-    rustls::{
-        ClientConfig, DigitallySignedStruct, Error as RustlsError, RootCertStore, SignatureScheme,
-        client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier},
-        pki_types::{CertificateDer, ServerName, UnixTime},
-    },
+use rustls::{
+    ClientConfig, DigitallySignedStruct, Error as RustlsError, RootCertStore, SignatureScheme,
+    client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier},
+    pki_types::{CertificateDer, ServerName, UnixTime},
 };
 use serde_json::{Value, json};
 use std::{
@@ -259,13 +256,10 @@ async fn probe_tls_alpn_01_challenge(
     token: &str,
     account_thumbprint: &str,
 ) -> Result<()> {
-    let mut client_config = ClientConfig::builder_with_provider(Arc::new(
-        rustls_acme::rustls::crypto::ring::default_provider(),
-    ))
-    .with_safe_default_protocol_versions()?
-    .dangerous()
-    .with_custom_certificate_verifier(Arc::new(SelfSignedAlpnVerifier))
-    .with_no_client_auth();
+    let mut client_config = ClientConfig::builder()
+        .dangerous()
+        .with_custom_certificate_verifier(Arc::new(SelfSignedAlpnVerifier))
+        .with_no_client_auth();
     client_config.alpn_protocols = vec![ACME_TLS_ALPN_PROTOCOL.to_vec()];
 
     let connector = tokio_rustls::TlsConnector::from(Arc::new(client_config));
@@ -834,6 +828,7 @@ async fn handle_authz(
             "type": "tls-alpn-01",
             "url": format!("{}/chall/{auth_id}", state.base_url),
             "token": auth.token,
+            "status": status_str,
         }]
     })
     .to_string();
@@ -1238,15 +1233,12 @@ impl Authority {
 
         let mut roots = RootCertStore::empty();
         roots.add(CertificateDer::from(ca_cert_der))?;
-        let mut trust = ClientConfig::builder_with_provider(Arc::new(
-            rustls_acme::rustls::crypto::ring::default_provider(),
-        ))
-        .with_safe_default_protocol_versions()?
-        .with_root_certificates(roots)
-        .with_no_client_auth();
+        let mut trust = ClientConfig::builder()
+            .with_root_certificates(roots)
+            .with_no_client_auth();
         // Resumed handshakes retain the old peer certificate. Disable tickets
         // as well as HTTP pooling so deployment checks observe the live leaf.
-        trust.resumption = rustls_acme::rustls::client::Resumption::disabled();
+        trust.resumption = rustls::client::Resumption::disabled();
         let trust = Arc::new(trust);
         let client = reqwest::Client::builder()
             .no_proxy()
@@ -1294,9 +1286,12 @@ async fn launch_server(
     trust: Arc<ClientConfig>,
 ) -> Result<(oneshot::Sender<()>, tokio::task::JoinHandle<Result<()>>)> {
     let app = server::router(root.to_owned(), Some(cache.directory().to_owned())).await?;
-    let config = AcmeConfig::new_with_client_config(["localhost"], trust)
-        .cache(cache)
-        .directory(directory);
+    let config = acme::AcmeConfig::new(
+        "localhost".to_owned(),
+        cache,
+        directory.to_owned(),
+        (*trust).clone(),
+    );
     let (stop, shutdown) = oneshot::channel();
     let task = tokio::spawn(acme::serve(listener, app, config, async {
         let _ = shutdown.await;
@@ -1348,7 +1343,7 @@ async fn initial_cache(cache: &PrivateCache, directory: &str) -> Result<(Vec<u8>
 }
 
 fn cached_leaf(pem: &[u8]) -> Result<CertificateDer<'static>> {
-    use rustls_acme::rustls::pki_types::pem::PemObject as _;
+    use rustls::pki_types::pem::PemObject as _;
     CertificateDer::from_pem_slice(pem).context("cached certificate has no PEM leaf")
 }
 
@@ -1440,7 +1435,7 @@ fn validator_rejects_bad_san_alpn_digest_criticality_and_csr() -> Result<()> {
 #[tokio::test]
 async fn issue_renew_restart_and_recover_from_ca_outage() -> Result<()> {
     let _ = tracing_subscriber::fmt().with_test_writer().try_init();
-    let _ = rustls_acme::rustls::crypto::ring::default_provider().install_default();
+
     let root = tempfile::tempdir()?;
     std::fs::write(root.path().join("hello.txt"), "ACME works")?;
     let cache = PrivateCache::open(root.path().join("acme")).await?;

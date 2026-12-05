@@ -1,11 +1,33 @@
 default: build
 
+import '.justfiles/release.just'
+
+export RELEASE_BUMP_FILES := "man/www.1"
+
+[positional-arguments]
+_release-bump-metadata version:
+    #!/usr/bin/env python3
+    from pathlib import Path
+    import re
+    import sys
+
+    man = Path("man/www.1")
+    title, body = man.read_text().split("\n", 1)
+    title, count = re.subn(r'"www [0-9]+\.[0-9]+\.[0-9]+"', f'"www {sys.argv[1]}"', title)
+    if count != 1:
+        raise SystemExit("Expected one www version in the man page title")
+    man.write_text(title + "\n" + body)
+
+# Publish the tested develop commit and fast-forward main.
+release:
+    bash .github/scripts/release-develop.sh
+
 # Build the standalone release binary.
 build:
     cargo build --release --locked
 
 # Run ordinary unit, integration, and benchmark safeguard tests.
-test:
+test: fmt-check lint tls-check
     cargo test --locked
     cargo test --locked --example bench
 
@@ -20,7 +42,7 @@ fmt-check:
 lint:
     cargo clippy --all-targets --all-features --locked -- -D warnings
 
-check: fmt-check lint tls-check test
+check: test
 
 # Install the coverage collector and matching Rust LLVM tools.
 coverage-tools:

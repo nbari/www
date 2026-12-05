@@ -2,13 +2,11 @@ use anyhow::{Context, Result, bail};
 use axum::Router;
 use axum_server::Handle;
 use axum_server::accept::Accept;
-use futures_util::{StreamExt, future::BoxFuture};
-use rustls_acme::AcmeConfig;
-use std::{future::Future, io, net::TcpListener, sync::Arc, time::Duration};
-
-pub(crate) fn install_provider() -> Result<(), Arc<rustls_acme::rustls::crypto::CryptoProvider>> {
-    rustls_acme::rustls::crypto::ring::default_provider().install_default()
-}
+use futures_util::future::BoxFuture;
+mod certificates;
+use certificates::AcmeAcceptor;
+pub use certificates::AcmeConfig;
+use std::{future::Future, io, net::TcpListener, time::Duration};
 
 #[derive(Clone)]
 struct HandshakeTimeout<I, A> {
@@ -59,7 +57,7 @@ impl Drop for AbortOnDrop {
 pub async fn serve(
     listener: TcpListener,
     app: Router,
-    config: AcmeConfig<io::Error>,
+    config: AcmeConfig,
     shutdown: impl Future<Output = ()> + Send,
 ) -> Result<()> {
     serve_with_timeout(listener, app, config, shutdown, Duration::from_secs(10)).await
@@ -84,27 +82,17 @@ fn acme_tls_server<A>(
 async fn serve_with_timeout(
     listener: TcpListener,
     app: Router,
-    config: AcmeConfig<io::Error>,
+    config: AcmeConfig,
     shutdown: impl Future<Output = ()> + Send,
     handshake_timeout: Duration,
 ) -> Result<()> {
-    let mut state = config.state();
-    let mut tls = (*state.default_rustls_config()).clone();
-    tls.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
-    let tls = state.axum_acceptor(Arc::new(tls));
+    let (tls, certificates) = AcmeAcceptor::new(config);
     let handle = Handle::new();
     let server = acme_tls_server(listener, tls, handshake_timeout)?
         .handle(handle.clone())
         .serve(app.into_make_service_with_connect_info::<std::net::SocketAddr>());
     tokio::pin!(server);
-    let mut certificates = tokio::spawn(async move {
-        while let Some(event) = state.next().await {
-            match event {
-                Ok(event) => tracing::info!(?event, "ACME certificate event"),
-                Err(error) => tracing::error!(%error, "ACME processing failed; will retry"),
-            }
-        }
-    });
+    let mut certificates = tokio::spawn(certificates);
     // Also cancel certificate processing if a caller drops the serving future.
     let _abort_on_drop = AbortOnDrop(certificates.abort_handle());
 
@@ -129,20 +117,19 @@ async fn serve_with_timeout(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::Arc;
     use tokio::{io::AsyncReadExt, sync::oneshot};
 
     #[tokio::test]
     async fn stalled_tls_handshake_is_closed_and_does_not_hold_shutdown() -> Result<()> {
-        let _ = install_provider();
         let root = tempfile::tempdir()?;
         let cache = crate::tls::cache::PrivateCache::open(root.path().join("acme")).await?;
         let app = crate::server::router(root.path().to_owned(), Some(cache.directory().to_owned()))
             .await?;
         let listener = crate::server::bind(0)?;
         let address = std::net::SocketAddr::from(([127, 0, 0, 1], listener.local_addr()?.port()));
-        let config = AcmeConfig::new(["localhost"])
-            .cache(cache)
-            .directory("https://127.0.0.1:1/directory");
+        let mut config = AcmeConfig::lets_encrypt("localhost".to_owned(), cache, true);
+        config.directory = "https://127.0.0.1:1/directory".to_owned();
         let (stop, shutdown) = oneshot::channel();
         let task = tokio::spawn(serve_with_timeout(
             listener,
