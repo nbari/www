@@ -320,7 +320,7 @@ pub async fn run_bound(
         }
         TlsMode::Acme(options) => {
             let cache = cache.context("ACME cache not initialized")?;
-            let acme = tls::acme::AcmeConfig::lets_encrypt(options.domain, cache, options.staging);
+            let acme = tls::acme::AcmeConfig::lets_encrypt(options.domain, cache, options.staging)?;
             tls::acme::serve(listener, app, acme, shutdown).await
         }
     }

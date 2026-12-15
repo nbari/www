@@ -323,7 +323,6 @@ struct ProbeServer {
 impl ProbeServer {
     fn start(cert: &rcgen::Certificate, key: &KeyPair, alpn: Vec<Vec<u8>>) -> Result<Self> {
         use rustls::{
-            ServerConfig,
             server::{ClientHello, ResolvesServerCert},
             sign::CertifiedKey,
         };
@@ -340,7 +339,7 @@ impl ProbeServer {
             &rustls::pki_types::PrivatePkcs8KeyDer::from(key.serialize_der()).into(),
         )?;
         let certified = CertifiedKey::new(vec![cert.der().clone()], signing_key);
-        let mut raw = ServerConfig::builder()
+        let mut raw = super::rustls_server_builder()?
             .with_no_client_auth()
             .with_cert_resolver(Arc::new(Resolver(Arc::new(certified))));
         raw.alpn_protocols = alpn;

@@ -55,6 +55,27 @@ use x509_parser::{
     prelude::FromDer,
 };
 
+#[allow(
+    deprecated,
+    reason = "ring is the selected TLS provider and has no post-quantum key exchange"
+)]
+fn rustls_client_builder() -> Result<rustls::ConfigBuilder<ClientConfig, rustls::WantsVerifier>> {
+    ClientConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
+        .with_safe_default_protocol_versions()
+        .context("ring provider rejected the default TLS versions")
+}
+
+#[allow(
+    deprecated,
+    reason = "ring is the selected TLS provider and has no post-quantum key exchange"
+)]
+fn rustls_server_builder()
+-> Result<rustls::ConfigBuilder<rustls::ServerConfig, rustls::WantsVerifier>> {
+    rustls::ServerConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
+        .with_safe_default_protocol_versions()
+        .context("ring provider rejected the default TLS versions")
+}
+
 #[path = "acme/validation.rs"]
 mod validation;
 
@@ -259,7 +280,7 @@ async fn probe_tls_alpn_01_challenge(
     token: &str,
     account_thumbprint: &str,
 ) -> Result<()> {
-    let mut client_config = ClientConfig::builder()
+    let mut client_config = rustls_client_builder()?
         .dangerous()
         .with_custom_certificate_verifier(Arc::new(SelfSignedAlpnVerifier))
         .with_no_client_auth();
@@ -1246,7 +1267,7 @@ impl Authority {
 
         let mut roots = RootCertStore::empty();
         roots.add(CertificateDer::from(ca_cert_der))?;
-        let mut trust = ClientConfig::builder()
+        let mut trust = rustls_client_builder()?
             .with_root_certificates(roots)
             .with_no_client_auth();
         // Resumed handshakes retain the old peer certificate. Disable tickets

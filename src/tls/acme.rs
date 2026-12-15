@@ -128,7 +128,7 @@ mod tests {
             .await?;
         let listener = crate::server::bind(0)?;
         let address = std::net::SocketAddr::from(([127, 0, 0, 1], listener.local_addr()?.port()));
-        let mut config = AcmeConfig::lets_encrypt("localhost".to_owned(), cache, true);
+        let mut config = AcmeConfig::lets_encrypt("localhost".to_owned(), cache, true)?;
         config.directory = "https://127.0.0.1:1/directory".to_owned();
         let (stop, shutdown) = oneshot::channel();
         let task = tokio::spawn(serve_with_timeout(

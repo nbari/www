@@ -24,6 +24,26 @@ use x509_parser::parse_x509_certificate;
 
 const ACME_ALPN: &[u8] = b"acme-tls/1";
 
+#[allow(
+    deprecated,
+    reason = "ring is the selected TLS provider and has no post-quantum key exchange"
+)]
+fn ring_provider() -> Arc<rustls::crypto::CryptoProvider> {
+    Arc::new(rustls::crypto::ring::default_provider())
+}
+
+fn client_config_builder() -> Result<rustls::ConfigBuilder<ClientConfig, rustls::WantsVerifier>> {
+    ClientConfig::builder_with_provider(ring_provider())
+        .with_safe_default_protocol_versions()
+        .context("ring provider rejected the default TLS versions")
+}
+
+fn server_config_builder() -> Result<rustls::ConfigBuilder<ServerConfig, rustls::WantsVerifier>> {
+    ServerConfig::builder_with_provider(ring_provider())
+        .with_safe_default_protocol_versions()
+        .context("ring provider rejected the default TLS versions")
+}
+
 /// Settings for issuing and renewing a certificate for one DNS name.
 pub struct AcmeConfig {
     domain: String,
@@ -50,18 +70,21 @@ impl AcmeConfig {
     }
 
     /// Use the bundled web PKI roots and the selected Let's Encrypt directory.
-    #[must_use]
-    pub fn lets_encrypt(domain: String, cache: PrivateCache, staging: bool) -> Self {
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the ring provider rejects the default TLS versions.
+    pub fn lets_encrypt(domain: String, cache: PrivateCache, staging: bool) -> Result<Self> {
         let directory = if staging {
             LetsEncrypt::Staging
         } else {
             LetsEncrypt::Production
         };
         let roots = RootCertStore::from_iter(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
-        let client = ClientConfig::builder()
+        let client = client_config_builder()?
             .with_root_certificates(roots)
             .with_no_client_auth();
-        Self::new(domain, cache, directory.url().to_owned(), client)
+        Ok(Self::new(domain, cache, directory.url().to_owned(), client))
     }
 
     async fn account(&self) -> Result<Account> {
@@ -129,7 +152,7 @@ impl AcmeConfig {
                 &PrivatePkcs8KeyDer::from(key.serialize_der()).into(),
             )?;
             let proof = rustls::sign::CertifiedKey::new(vec![cert.der().clone()], signing_key);
-            let mut config = ServerConfig::builder()
+            let mut config = server_config_builder()?
                 .with_no_client_auth()
                 .with_cert_resolver(Arc::new(rustls::sign::SingleCertAndKey::from(proof)));
             config.alpn_protocols = vec![ACME_ALPN.to_vec()];
@@ -202,7 +225,7 @@ fn deploy(pem: &[u8], serving: &watch::Sender<Option<Arc<ServerConfig>>>) -> Res
     let start = Timestamp::from_second(cert.validity().not_before.timestamp())?;
     let end = Timestamp::from_second(cert.validity().not_after.timestamp())?;
     let delay = renewal_delay(start, end, Timestamp::now())?;
-    let mut config = ServerConfig::builder()
+    let mut config = server_config_builder()?
         .with_no_client_auth()
         .with_single_cert(chain, PrivateKeyDer::from_pem_slice(pem)?)?;
     config.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
