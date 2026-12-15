@@ -253,7 +253,7 @@ fn parse_range(raw: Option<&HeaderValue>, size: u64) -> RangeOutcome {
     let Ok(parsed) = http_range_header::parse_range_header(canonical) else {
         return RangeOutcome::Unsatisfiable;
     };
-    if parsed.ranges.len() > 1 {
+    if parsed.len() > 1 {
         return RangeOutcome::Absent;
     }
     if size == 0 {

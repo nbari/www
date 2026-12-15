@@ -15,17 +15,17 @@ include = ["src/**", "tests/**", "examples/**", "scripts/**", ".justfile", ".jus
 [dependencies]
 anyhow = "1"
 axum = "0.8"
-axum-server = { version = "0.8", features = ["tls-rustls-no-provider"] }
+axum-server = { version = "0.9", features = ["tls-rustls-no-provider"] }
 clap = "4"
 directories = "6"
 futures-rustls = { version = "0.26", default-features = false }
 futures-util = "0.3"
 http-body = "1"
-http-range-header = "0.4"
+http-range-header = "1.1"
 httpdate = "1"
 mime_guess = "2"
 percent-encoding = "2"
-rcgen = { version = "0.13", default-features = false, features = ["ring", "pem"] }
+rcgen = { version = "0.14", default-features = false, features = ["ring", "pem"] }
 ring = "0.17"
 hyper-rustls = { version = "0.27", default-features = false, features = ["http1"] }
 hyper-util = { version = "0.1", features = ["client-legacy", "tokio"] }
@@ -46,10 +46,10 @@ tracing-subscriber = { version = "0.3", features = ["fmt"] }
 libc = "0.2"
 
 [dev-dependencies]
-base64 = "0.22"
+base64 = "0.23"
 tempfile = "3"
 http-body-util = "0.1"
-reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "http2", "json"] }
+reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider", "http2", "json"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tokio = { version = "1", features = ["io-util", "process", "sync"] }
@@ -58,7 +58,7 @@ tower = { version = "0.5", features = ["util"] }
 x509-parser = { version = "0.18", features = ["verify"] }
 
 [build-dependencies]
-built = { version = "0.8.1", default-features = false, features = ["git2"] }
+built = { version = "0.9.0", default-features = false, features = ["git2"] }
 serde_json = "1"
 
 [lints.rust]

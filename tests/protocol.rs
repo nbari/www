@@ -17,6 +17,17 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[allow(
+    deprecated,
+    reason = "ring is the selected TLS provider and has no post-quantum key exchange"
+)]
+fn reqwest_builder() -> reqwest::ClientBuilder {
+    if rustls::crypto::CryptoProvider::get_default().is_none() {
+        let _ = rustls::crypto::ring::default_provider().install_default();
+    }
+    reqwest::Client::builder()
+}
+
 /// Bodies large enough to stream in several chunks, small enough to stay fast.
 const STREAMED: usize = 600 * 1024;
 const INLINED: usize = 2048;
@@ -173,7 +184,7 @@ async fn http2_delivers_every_body_size_intact() -> Result<()> {
     let root = tempfile::tempdir()?;
     fixtures(root.path())?;
     let server = Server::start(root.path())?;
-    let client = reqwest::Client::builder()
+    let client = reqwest_builder()
         .http2_prior_knowledge()
         .no_proxy()
         .timeout(Duration::from_secs(20))

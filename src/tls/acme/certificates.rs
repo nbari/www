@@ -12,7 +12,9 @@ use instant_acme::{
     OrderStatus, RetryPolicy,
 };
 use jiff::Timestamp;
-use rcgen::{CertificateParams, CustomExtension, DistinguishedName, KeyPair};
+use rcgen::{
+    CertificateParams, CustomExtension, DistinguishedName, KeyPair, PKCS_ECDSA_P256_SHA256,
+};
 use rustls::{
     ClientConfig, RootCertStore, ServerConfig,
     pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer, pem::PemObject},
@@ -144,7 +146,7 @@ impl AcmeConfig {
                 .push(CustomExtension::new_acme_identifier(
                     challenge.key_authorization().digest().as_ref(),
                 ));
-            let key = KeyPair::generate()?;
+            let key = KeyPair::generate_for(&PKCS_ECDSA_P256_SHA256)?;
             let cert = params.self_signed(&key)?;
             // Rustls's ordinary end-entity parser rejects the mandatory critical
             // acmeIdentifier extension. The proof is self-signed with this exact key.
@@ -167,7 +169,7 @@ impl AcmeConfig {
         );
         let mut params = CertificateParams::new(vec![self.domain.clone()])?;
         params.distinguished_name = DistinguishedName::new();
-        let key = KeyPair::generate()?;
+        let key = KeyPair::generate_for(&PKCS_ECDSA_P256_SHA256)?;
         order
             .finalize_csr(params.serialize_request(&key)?.der())
             .await?;

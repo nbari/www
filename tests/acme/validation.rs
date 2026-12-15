@@ -263,7 +263,7 @@ async fn pending_or_failed_challenges_cannot_issue_certificates() -> Result<()> 
         .context("missing finalize")?
         .strip_prefix(&ca.state.base_url)
         .context("wrong origin")?;
-    let key = KeyPair::generate()?;
+    let key = KeyPair::generate_for(&PKCS_ECDSA_P256_SHA256)?;
     let csr = CertificateParams::new(vec!["localhost".to_owned()])?.serialize_request(&key)?;
     let payload = serde_json::to_vec(&json!({"csr":URL_SAFE_NO_PAD.encode(csr.der())}))?;
     assert_eq!(
@@ -368,7 +368,7 @@ impl Drop for ProbeServer {
 
 #[tokio::test]
 async fn successful_tls_handshake_still_requires_acme_alpn() -> Result<()> {
-    let key = KeyPair::generate()?;
+    let key = KeyPair::generate_for(&PKCS_ECDSA_P256_SHA256)?;
     let mut params = CertificateParams::new(vec!["localhost".to_owned()])?;
     params.custom_extensions = vec![CustomExtension::new_acme_identifier(
         digest(&SHA256, b"token.thumb").as_ref(),
@@ -393,7 +393,7 @@ async fn successful_tls_handshake_still_requires_acme_alpn() -> Result<()> {
 
 #[test]
 fn malformed_challenge_certificates_and_csrs_are_rejected() -> Result<()> {
-    let key = KeyPair::generate()?;
+    let key = KeyPair::generate_for(&PKCS_ECDSA_P256_SHA256)?;
     let expected = digest(&SHA256, b"token.thumb");
     let valid = || CustomExtension::new_acme_identifier(expected.as_ref());
     for names in [

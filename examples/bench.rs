@@ -26,6 +26,17 @@ use std::{
     thread,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
+#[allow(
+    deprecated,
+    reason = "ring is the selected TLS provider and has no post-quantum key exchange"
+)]
+fn reqwest_builder() -> reqwest::ClientBuilder {
+    if rustls::crypto::CryptoProvider::get_default().is_none() {
+        let _ = rustls::crypto::ring::default_provider().install_default();
+    }
+    reqwest::Client::builder()
+}
+
 const OHA_VERSION: &str = "1.16.0";
 const VARIANTS: [&str; 2] = ["nodelay", "nagle"];
 
@@ -952,9 +963,9 @@ fn extract_listing_names(html: &str) -> BTreeSet<String> {
 /// load-generated response must carry.
 #[allow(clippy::cast_precision_loss)]
 async fn verify_endpoint(url: &str, fixtures: &Path, case: Case) -> Result<u64> {
-    let client = reqwest::Client::builder()
+    let client = reqwest_builder()
         .no_proxy()
-        .danger_accept_invalid_certs(case.tls)
+        .tls_danger_accept_invalid_certs(case.tls)
         .timeout(Duration::from_secs(10))
         .build()?;
     let method = reqwest::Method::from_bytes(case.method.as_bytes())

@@ -8,6 +8,17 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[allow(
+    deprecated,
+    reason = "ring is the selected TLS provider and has no post-quantum key exchange"
+)]
+fn reqwest_builder() -> reqwest::ClientBuilder {
+    if rustls::crypto::CryptoProvider::get_default().is_none() {
+        let _ = rustls::crypto::ring::default_provider().install_default();
+    }
+    reqwest::Client::builder()
+}
+
 struct Server {
     child: Child,
     log: tempfile::NamedTempFile,
@@ -86,7 +97,7 @@ async fn real_http_streams_and_exits_cleanly_on_sigterm() -> Result<()> {
     let bytes = vec![0x5a; 2 * 1024 * 1024];
     std::fs::write(root.path().join("large.bin"), &bytes)?;
     let mut server = Server::start(root.path(), &[])?;
-    let client = reqwest::Client::builder()
+    let client = reqwest_builder()
         .no_proxy()
         .timeout(Duration::from_secs(5))
         .build()?;
@@ -111,9 +122,9 @@ async fn localhost_certificate_has_working_sans_and_quiet_mode() -> Result<()> {
     let root = tempfile::tempdir()?;
     std::fs::write(root.path().join("hello.txt"), "hello TLS")?;
     let mut server = Server::start(root.path(), &["-s", "localhost", "-q"])?;
-    let client = reqwest::Client::builder()
+    let client = reqwest_builder()
         .no_proxy()
-        .danger_accept_invalid_certs(true)
+        .tls_danger_accept_invalid_certs(true)
         .tls_info(true)
         .timeout(Duration::from_secs(5))
         .build()?;
@@ -129,9 +140,9 @@ async fn localhost_certificate_has_working_sans_and_quiet_mode() -> Result<()> {
         .get::<reqwest::tls::TlsInfo>()
         .and_then(reqwest::tls::TlsInfo::peer_certificate)
         .context("missing peer certificate")?;
-    let trusted = reqwest::Client::builder()
+    let trusted = reqwest_builder()
         .no_proxy()
-        .add_root_certificate(reqwest::Certificate::from_der(der)?)
+        .tls_certs_merge([reqwest::Certificate::from_der(der)?])
         .timeout(Duration::from_secs(5))
         .build()?;
     assert_eq!(response.text().await?, "hello TLS");
@@ -206,7 +217,7 @@ fn explicit_listeners_bind_exact_addresses_without_fallback() -> Result<()> {
 async fn real_cli_serves_on_explicit_loopback_addresses() -> Result<()> {
     let root = tempfile::tempdir()?;
     std::fs::write(root.path().join("bound.txt"), "explicit listener")?;
-    let client = reqwest::Client::builder()
+    let client = reqwest_builder()
         .no_proxy()
         .timeout(Duration::from_secs(2))
         .build()?;

@@ -59,6 +59,17 @@ use x509_parser::{
     deprecated,
     reason = "ring is the selected TLS provider and has no post-quantum key exchange"
 )]
+fn reqwest_builder() -> reqwest::ClientBuilder {
+    if rustls::crypto::CryptoProvider::get_default().is_none() {
+        let _ = rustls::crypto::ring::default_provider().install_default();
+    }
+    reqwest::Client::builder()
+}
+
+#[allow(
+    deprecated,
+    reason = "ring is the selected TLS provider and has no post-quantum key exchange"
+)]
 fn rustls_client_builder() -> Result<rustls::ConfigBuilder<ClientConfig, rustls::WantsVerifier>> {
     ClientConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
         .with_safe_default_protocol_versions()
@@ -145,7 +156,7 @@ impl PublicKeyData for RawPublicKey {
         &self.raw
     }
 
-    fn algorithm(&self) -> &SignatureAlgorithm {
+    fn algorithm(&self) -> &'static SignatureAlgorithm {
         &PKCS_ECDSA_P256_SHA256
     }
 }
@@ -409,7 +420,7 @@ struct CaState {
     base_url: String,
     target_port: u16,
     validity_secs: i64,
-    ca_cert: rcgen::Certificate,
+    ca_params: CertificateParams,
     ca_cert_pem: String,
     ca_key: KeyPair,
     failing: Arc<AtomicBool>,
@@ -594,7 +605,8 @@ impl CaState {
         let serial = self.serial_counter.fetch_add(1, Ordering::SeqCst);
         leaf_params.serial_number = Some(SerialNumber::from(serial));
 
-        let leaf_cert = leaf_params.signed_by(public_key, &self.ca_cert, &self.ca_key)?;
+        let issuer = rcgen::Issuer::from_params(&self.ca_params, &self.ca_key);
+        let leaf_cert = leaf_params.signed_by(public_key, &issuer)?;
         Ok(format!("{}\n{}", leaf_cert.pem(), self.ca_cert_pem))
     }
 }
@@ -1216,7 +1228,8 @@ impl Authority {
 
         let api_key = KeyPair::generate_for(&PKCS_ECDSA_P256_SHA256)?;
         let api_params = CertificateParams::new(vec!["localhost".to_owned()])?;
-        let api_cert = api_params.signed_by(&api_key, &ca_cert, &ca_key)?;
+        let issuer = rcgen::Issuer::from_params(&ca_params, &ca_key);
+        let api_cert = api_params.signed_by(&api_key, &issuer)?;
         let tls = axum_server::tls_rustls::RustlsConfig::from_der(
             vec![api_cert.der().to_vec(), ca_cert_der.clone()],
             api_key.serialize_der(),
@@ -1229,7 +1242,7 @@ impl Authority {
             base_url: base_url.clone(),
             target_port,
             validity_secs,
-            ca_cert,
+            ca_params,
             ca_cert_pem: ca_cert_pem.clone(),
             ca_key,
             failing: Arc::clone(&failing),
@@ -1274,9 +1287,9 @@ impl Authority {
         // as well as HTTP pooling so deployment checks observe the live leaf.
         trust.resumption = rustls::client::Resumption::disabled();
         let trust = Arc::new(trust);
-        let client = reqwest::Client::builder()
+        let client = reqwest_builder()
             .no_proxy()
-            .use_preconfigured_tls((*trust).clone())
+            .tls_backend_preconfigured((*trust).clone())
             .tls_info(true)
             .http1_only()
             .pool_max_idle_per_host(0)
@@ -1726,9 +1739,7 @@ fn validate_egress_matches_dns(
 }
 
 async fn resolve_public_dns(domain: &str) -> Result<Vec<IpAddr>> {
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(5))
-        .build()?;
+    let client = reqwest_builder().timeout(Duration::from_secs(5)).build()?;
     let mut addresses = Vec::new();
     for (rr_name, rr_code) in [("A", 1_u64), ("AAAA", 28_u64)] {
         let url = format!("https://cloudflare-dns.com/dns-query?name={domain}&type={rr_name}");
@@ -1769,7 +1780,7 @@ async fn resolve_public_dns(domain: &str) -> Result<Vec<IpAddr>> {
 }
 
 async fn detect_public_ipv4() -> Result<Ipv4Addr> {
-    let text = reqwest::Client::builder()
+    let text = reqwest_builder()
         .local_address(IpAddr::V4(Ipv4Addr::UNSPECIFIED))
         .timeout(Duration::from_secs(5))
         .build()?
@@ -1786,7 +1797,7 @@ async fn detect_public_ipv4() -> Result<Ipv4Addr> {
 }
 
 async fn detect_public_ipv6() -> Result<Ipv6Addr> {
-    let text = reqwest::Client::builder()
+    let text = reqwest_builder()
         .local_address(IpAddr::V6(Ipv6Addr::UNSPECIFIED))
         .timeout(Duration::from_secs(5))
         .build()?
@@ -1990,15 +2001,12 @@ fn build_staging_trusted_client(
     port: u16,
     http2_only: bool,
 ) -> Result<reqwest::Client> {
-    let mut builder = reqwest::Client::builder()
+    let mut builder = reqwest_builder()
         .no_proxy()
-        .tls_built_in_root_certs(false)
-        .add_root_certificate(reqwest::Certificate::from_pem(
-            LETSENCRYPT_STAGING_ROOT_X1_PEM,
-        )?)
-        .add_root_certificate(reqwest::Certificate::from_pem(
-            LETSENCRYPT_STAGING_ROOT_X2_PEM,
-        )?)
+        .tls_certs_only([
+            reqwest::Certificate::from_pem(LETSENCRYPT_STAGING_ROOT_X1_PEM)?,
+            reqwest::Certificate::from_pem(LETSENCRYPT_STAGING_ROOT_X2_PEM)?,
+        ])
         .tls_info(true)
         .resolve(domain, SocketAddr::from((Ipv4Addr::LOCALHOST, port)))
         .timeout(Duration::from_secs(5));
@@ -2077,15 +2085,12 @@ async fn run_live_staging_attempt(
     let mut server = RunningServer::start(domain, root, cache_path)?;
     let h1_client = build_staging_trusted_client(domain, 443, false)?;
     // Standard ALPN client that negotiates HTTP/2 over TLS with Let's Encrypt staging roots.
-    let h2_client = reqwest::Client::builder()
+    let h2_client = reqwest_builder()
         .no_proxy()
-        .tls_built_in_root_certs(false)
-        .add_root_certificate(reqwest::Certificate::from_pem(
-            LETSENCRYPT_STAGING_ROOT_X1_PEM,
-        )?)
-        .add_root_certificate(reqwest::Certificate::from_pem(
-            LETSENCRYPT_STAGING_ROOT_X2_PEM,
-        )?)
+        .tls_certs_only([
+            reqwest::Certificate::from_pem(LETSENCRYPT_STAGING_ROOT_X1_PEM)?,
+            reqwest::Certificate::from_pem(LETSENCRYPT_STAGING_ROOT_X2_PEM)?,
+        ])
         .tls_info(true)
         .resolve(domain, SocketAddr::from((Ipv4Addr::LOCALHOST, 443)))
         .timeout(Duration::from_secs(5))

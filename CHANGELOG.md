@@ -1,3 +1,10 @@
+## Unreleased
+* Update `serde_json` to 1.0.157 and `serde` to 1.0.230 to clear the RustSec advisories and yanked crates reported by the scheduled security audit.
+* Upgrade `axum-server` to 0.9, `http-range-header` to 1.1, and `rcgen` to 0.14. Test and example HTTP clients use `reqwest` 0.13 with the ring provider.
+* Keep ACME certificates on P-256. `rcgen` 0.14's `KeyPair::generate()` defaults to P-384, which the TLS-ALPN probe rejects.
+* `AcmeConfig::lets_encrypt` returns `Result` because rustls 0.23.49 requires an explicit crypto provider.
+* Prepare a version bump in a temporary worktree and fast-forward the starting branch only after the signed commit succeeds. A failed bump leaves the checkout unchanged.
+
 ## 3.2.0
 * Update `libz-sys` and `url` to resolve the RustSec advisories reported by CI.
 * Replace the Chrono-based ACME client with `instant-acme` and Jiff. Existing accounts and cached certificates carry over, and renewal still starts two-thirds of the way through a certificate's lifetime.
