@@ -28,6 +28,35 @@ _release-bump kind:
     fi
 
     repo_root="$(git rev-parse --show-toplevel)"
+    checkout="$repo_root"
+    recipe="$(realpath {{quote(justfile())}})"
+    checkout="$(cd "$checkout" && pwd -P)"
+    relative_recipe="${recipe#"$checkout"/}"
+    [[ "$relative_recipe" != "$recipe" ]] || fail "Expected a justfile inside the repository."
+    ensure_original_checkout() {
+        [[ "$(git -C "$checkout" symbolic-ref --quiet --short HEAD)" == "$branch" &&
+           "$(git -C "$checkout" rev-parse HEAD)" == "$start" &&
+           -z "$(git -C "$checkout" status --porcelain --untracked-files=normal)" ]] ||
+            fail "The starting checkout changed during the bump. Inspect git status."
+    }
+    just --justfile "$recipe" test
+    ensure_original_checkout
+
+    scratch="$(mktemp -d)"
+    repo_root="$scratch/candidate"
+    cleanup() {
+        cd "$checkout"
+        if [[ -d "$repo_root" ]]; then git worktree remove --force "$repo_root"; fi
+        rmdir "$scratch"
+    }
+    trap cleanup EXIT
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+    git worktree add --quiet --detach "$repo_root" "$start"
+    cd "$repo_root"
+    recipe="$repo_root/$relative_recipe"
+    cd "$(dirname "$recipe")"
+    repo_root="$(git rev-parse --show-toplevel)"
     metadata="$(cargo metadata --no-deps --format-version 1)"
     workspace="$(jq -er '.workspace_root' <<<"$metadata")"
     manifest="$workspace/Cargo.toml"
@@ -53,26 +82,6 @@ _release-bump kind:
         exclusions+=(":(exclude,literal,top)$relative")
     done
 
-    same_checkout() {
-        [[ "$(git symbolic-ref --quiet --short HEAD)" == "$branch" &&
-           "$(git rev-parse HEAD)" == "$start" ]]
-    }
-
-    cleanup() {
-        local status=$?
-        if (( status != 0 )); then
-            if same_checkout; then
-                git --literal-pathspecs restore --staged --worktree --source="$start" -- "${version_files[@]}" ||
-                    printf 'Could not restore version files from %s. Inspect git status.\n' "$start" >&2
-            else
-                printf 'The checkout changed during the bump. Inspect git status for remaining changes.\n' >&2
-            fi
-        fi
-    }
-    trap cleanup EXIT
-    trap 'exit 130' INT
-    trap 'exit 143' TERM
-
     shared_version() {
         jq -er '
             [.packages[].version] | unique |
@@ -82,12 +91,6 @@ _release-bump kind:
     }
 
     previous="$(shared_version <<<"$metadata")"
-    echo "Checking the current version ($previous)..."
-    just --justfile {{quote(justfile())}} test
-    same_checkout || fail "The checkout changed during the baseline checks."
-    status="$(git status --porcelain --untracked-files=normal)"
-    [[ -z "$status" ]] || fail "The baseline checks changed the working tree. Inspect git status."
-
     cargo set-version --manifest-path "$manifest" --workspace --bump "$kind"
     metadata="$(cargo metadata --manifest-path "$manifest" --no-deps --format-version 1)"
     version="$(shared_version <<<"$metadata")"
@@ -108,17 +111,20 @@ _release-bump kind:
 
     cargo update --manifest-path "$manifest"
     if [[ -n "${RELEASE_BUMP_FILES:-}" ]]; then
-        just --justfile {{quote(justfile())}} _release-bump-metadata "$version"
+        just --justfile "$recipe" _release-bump-metadata "$version"
     fi
 
     echo "Checking the release candidate ($version)..."
-    just --justfile {{quote(justfile())}} test
-    same_checkout || fail "The checkout changed while preparing the bump."
+    just --justfile "$recipe" test
+    ensure_original_checkout
     metadata="$(cargo metadata --manifest-path "$manifest" --no-deps --format-version 1)"
     [[ "$(shared_version <<<"$metadata")" == "$version" ]] ||
         fail "The candidate checks or metadata recipe changed the release version."
     status="$(git -C "$repo_root" status --porcelain --untracked-files=normal -- . "${exclusions[@]}")"
     [[ -z "$status" ]] || fail "The bump changed undeclared files. Inspect git status."
     git --literal-pathspecs commit -S --only -m "Bump version to $version" -- "${version_files[@]}"
+    candidate="$(git rev-parse HEAD)"
+    ensure_original_checkout
+    git -C "$checkout" merge --ff-only "$candidate"
     printf 'Prepared %s at %s. Push the commit and wait for CI OK.\n' \
         "$version" "$(git rev-parse HEAD)"
