@@ -1,6 +1,6 @@
 use anyhow::Result;
 use axum_server::tls_rustls::RustlsConfig;
-use rcgen::{CertificateParams, KeyPair, PKCS_ECDSA_P256_SHA256};
+use rcgen::{CertificateParams, ExtendedKeyUsagePurpose, KeyPair, PKCS_ECDSA_P256_SHA256};
 use time::{Duration, OffsetDateTime};
 
 /// A fresh ECDSA certificate for each invocation; trust remains a client decision.
@@ -15,6 +15,7 @@ pub async fn config() -> Result<RustlsConfig> {
     ])?;
     params.not_before = OffsetDateTime::now_utc() - Duration::minutes(5);
     params.not_after = OffsetDateTime::now_utc() + Duration::days(365);
+    params.extended_key_usages = vec![ExtendedKeyUsagePurpose::ServerAuth];
     let key = KeyPair::generate_for(&PKCS_ECDSA_P256_SHA256)?;
     let cert = params.self_signed(&key)?;
     Ok(RustlsConfig::from_der(vec![cert.der().to_vec()], key.serialize_der()).await?)

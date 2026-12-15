@@ -7,6 +7,7 @@ use std::{
     process::{Child, Command, Stdio},
     time::{Duration, Instant},
 };
+use x509_parser::parse_x509_certificate;
 
 #[allow(
     deprecated,
@@ -140,6 +141,11 @@ async fn localhost_certificate_has_working_sans_and_quiet_mode() -> Result<()> {
         .get::<reqwest::tls::TlsInfo>()
         .and_then(reqwest::tls::TlsInfo::peer_certificate)
         .context("missing peer certificate")?;
+    let (_, cert) = parse_x509_certificate(der).context("invalid localhost certificate")?;
+    let extended_key_usage = cert
+        .extended_key_usage()?
+        .context("localhost certificate lacks extended key usage")?;
+    assert!(extended_key_usage.value.server_auth);
     let trusted = reqwest_builder()
         .no_proxy()
         .tls_certs_merge([reqwest::Certificate::from_der(der)?])
