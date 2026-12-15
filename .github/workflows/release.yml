@@ -201,19 +201,17 @@ jobs:
         with:
           subject-path: dist/*
 
-      # Generate release notes from commit subjects, excluding version bump commits.
+      # A release requires changelog notes for its exact version.
       - name: Write the release notes
         shell: bash
         run: |
           set -euo pipefail
           previous="$(git describe --tags --abbrev=0 --match '[0-9]*.[0-9]*.[0-9]*' --exclude "$VERSION" "$GITHUB_SHA" 2>/dev/null || true)"
-          range="$GITHUB_SHA"
-          [[ -z "${previous}" ]] || range="${previous}..${GITHUB_SHA}"
-          changes="$(git log --no-merges --format='- %s (%h)' "${range}" | grep -viE '^- bump version to [0-9]+\.[0-9]+\.[0-9]+ ' || true)"
+          changes="$(bash .github/scripts/changelog.sh notes "$VERSION")"
           {
             echo "## Changes"
             echo
-            echo "${changes:-- Only the version bump.}"
+            printf '%s\n' "$changes"
             if [[ -n "${previous}" ]]; then
               echo
               echo "**Full changelog**: https://github.com/${GITHUB_REPOSITORY}/compare/${previous}...${VERSION}"

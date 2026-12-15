@@ -1,4 +1,4 @@
-## Unreleased
+## [3.2.1] - 2026-12-15
 * Update `serde_json` to 1.0.157 and `serde` to 1.0.230 to clear the RustSec advisories and yanked crates reported by the scheduled security audit.
 * Upgrade `axum-server` to 0.9, `http-range-header` to 1.1, and `rcgen` to 0.14. Test and example HTTP clients use `reqwest` 0.13 with the ring provider.
 * Keep ACME certificates on P-256. `rcgen` 0.14's `KeyPair::generate()` defaults to P-384, which the TLS-ALPN probe rejects.

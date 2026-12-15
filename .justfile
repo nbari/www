@@ -2,21 +2,24 @@ default: build
 
 import '.justfiles/release.just'
 
-export RELEASE_BUMP_FILES := "man/www.1"
+export RELEASE_BUMP_FILES := "man/www.1\nCHANGELOG.md"
 
 [positional-arguments]
 _release-bump-metadata version:
     #!/usr/bin/env python3
     from pathlib import Path
     import re
+    import subprocess
     import sys
 
+    version = sys.argv[1]
     man = Path("man/www.1")
     title, body = man.read_text().split("\n", 1)
-    title, count = re.subn(r'"www [0-9]+\.[0-9]+\.[0-9]+"', f'"www {sys.argv[1]}"', title)
+    title, count = re.subn(r'"www [0-9]+\.[0-9]+\.[0-9]+"', f'"www {version}"', title)
     if count != 1:
         raise SystemExit("Expected one www version in the man page title")
     man.write_text(title + "\n" + body)
+    subprocess.run(["bash", ".github/scripts/changelog.sh", "release", version], check=True)
 
 # Publish the tested develop commit and fast-forward main.
 release:
